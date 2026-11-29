@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 const outboxEventSchema = new mongoose.Schema({
-  type: { type: String, required: true, enum: ['item.process', 'media.delete', 'match.notify'], index: true },
+  type: { type: String, required: true, enum: ['item.process', 'report.photo.review', 'media.delete', 'match.notify'], index: true },
   payload: {
     itemType: { type: String, enum: ['LostItem', 'FoundItem'], default: undefined },
     itemId: { type: mongoose.Schema.Types.ObjectId, default: undefined },

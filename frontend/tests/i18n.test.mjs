@@ -9,7 +9,7 @@ const read = (relative) => fs.readFileSync(path.join(frontend, relative), 'utf8'
 
 test('core UI has persistent English Sinhala Tamil language support', () => {
   const context = read('src/i18n/LanguageContext.jsx');
-  const dictionary = read('src/i18n/translations.js');
+  const dictionary = read('src/i18n/languageOptions.js');
   const main = read('src/main.jsx');
   assert.match(context, /lf-language/);
   assert.match(context, /document\.documentElement\.lang/);

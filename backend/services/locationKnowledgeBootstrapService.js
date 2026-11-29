@@ -11,11 +11,15 @@ const refreshApprovedLocations = async () => {
     names: entry.names || {},
     aliases: entry.aliases || [],
     area: entry.area,
+    category: entry.category,
+    campus: entry.campus,
+    administrativeArea: entry.administrativeArea,
     parentId: entry.parentId || undefined,
     verificationStatus: entry.verificationStatus,
     sensitivity: entry.sensitivity,
     coordinates: entry.sensitivity === 'public' ? entry.coordinates : undefined,
     sourceType: entry.sourceType,
+    sourceReference: /^https:\/\//i.test(entry.sourceReference || '') ? entry.sourceReference : '',
     lastVerifiedAt: entry.lastVerifiedAt,
   })));
   return records.length;

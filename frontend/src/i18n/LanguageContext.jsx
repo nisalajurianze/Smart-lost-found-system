@@ -1,9 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { LANGUAGE_OPTIONS, translations } from './translations';
+import { LANGUAGE_OPTIONS } from './languageOptions';
+import english from './locale-en';
 
 const STORAGE_KEY = 'lf-language';
 const LanguageContext = createContext(null);
 const supported = new Set(LANGUAGE_OPTIONS.map(({ code }) => code));
+const loadLocale = {
+  si: () => import('./locale-si'),
+  ta: () => import('./locale-ta'),
+};
 
 const resolveInitialLanguage = () => {
   if (typeof window === 'undefined') return 'en';
@@ -22,11 +27,24 @@ const interpolate = (value, variables = {}) => Object.entries(variables).reduce(
 
 export const LanguageProvider = ({ children }) => {
   const [language, setLanguageState] = useState(resolveInitialLanguage);
+  const [loaded, setLoaded] = useState(null);
 
   const setLanguage = useCallback((nextLanguage) => {
     if (!supported.has(nextLanguage)) return;
     setLanguageState(nextLanguage);
   }, []);
+
+  useEffect(() => {
+    const load = loadLocale[language];
+    if (!load) return;
+    let current = true;
+    load().then(({ default: dictionary }) => {
+      if (current) setLoaded({ language, dictionary });
+    }).catch(() => {
+      if (current) setLanguageState('en');
+    });
+    return () => { current = false; };
+  }, [language]);
 
   useEffect(() => {
     const option = LANGUAGE_OPTIONS.find(({ code }) => code === language) || LANGUAGE_OPTIONS[0];
@@ -37,10 +55,9 @@ export const LanguageProvider = ({ children }) => {
   }, [language]);
 
   const t = useCallback((key, variables, fallback) => {
-    const selected = translations[language]?.[key];
-    const english = translations.en?.[key];
-    return interpolate(selected ?? english ?? fallback ?? key, variables);
-  }, [language]);
+    const selected = loaded?.language === language ? loaded.dictionary[key] : undefined;
+    return interpolate(selected ?? english[key] ?? fallback ?? key, variables);
+  }, [language, loaded]);
 
   const value = useMemo(() => ({ language, setLanguage, t, options: LANGUAGE_OPTIONS }), [language, setLanguage, t]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;

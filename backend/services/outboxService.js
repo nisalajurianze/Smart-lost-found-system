@@ -4,6 +4,7 @@ import OutboxEvent from '../models/OutboxEvent.js';
 import { processItem } from './itemProcessingService.js';
 import { deleteMultipleImages } from './cloudinaryService.js';
 import { deliverQueuedMatchNotification } from './smartMatchNotificationService.js';
+import { reviewPendingReportPhotos } from './reportPhotoReviewService.js';
 
 const workerId = `${os.hostname()}:${process.pid}`;
 let timer = null;
@@ -19,8 +20,18 @@ const enqueueItemProcessing = async (itemType, itemId, version = randomUUID(), s
   return event;
 };
 
-const enqueueMediaDeletion = async (assets, dedupePrefix, session = null) => {
-  const candidates = (assets || []).filter((asset) => asset?.publicId);
+const enqueueReportPhotoReview = async (itemType, itemId, images, session) => {
+  if (!images.some((image) => image.privacyStatus === 'pending_review')) return;
+  await OutboxEvent.create([{
+    type: 'report.photo.review',
+    payload: { itemType, itemId },
+    dedupeKey: `report.photo.review:${itemType}:${itemId}:${randomUUID()}`,
+  }], { session });
+};
+
+const enqueueMediaDeletion = async (assets, dedupePrefix = randomUUID(), session = null) => {
+  const candidates = (assets || []).map((asset) => asset?.publicId ? asset : asset?.originalAsset)
+    .filter((asset) => asset?.publicId);
   const events = [];
   for (let offset = 0; offset < candidates.length; offset += 50) {
     const chunk = candidates.slice(offset, offset + 50);
@@ -67,6 +78,12 @@ const processOneOutboxEvent = async () => {
   let update;
   try {
     if (event.type === 'item.process') await processItem(event.payload.itemType, event.payload.itemId);
+    else if (event.type === 'report.photo.review') {
+      const { itemType, itemId } = event.payload;
+      if (await reviewPendingReportPhotos(itemType, itemId, { finalAttempt: event.attempts >= 7 })) {
+        await enqueueItemProcessing(itemType, itemId, event._id);
+      }
+    }
     else if (event.type === 'media.delete') await deleteMultipleImages(event.payload.assets || [], { strict: true });
     else if (event.type === 'match.notify') await deliverQueuedMatchNotification(event.payload);
     else throw new Error(`Unsupported outbox event type: ${event.type}`);
@@ -117,4 +134,4 @@ const stopOutboxWorker = () => {
   timer = null;
 };
 
-export { enqueueItemProcessing, enqueueMediaDeletion, processOneOutboxEvent, processOutboxBatch, startOutboxWorker, stopOutboxWorker };
+export { enqueueItemProcessing, enqueueMediaDeletion, enqueueReportPhotoReview, processOneOutboxEvent, processOutboxBatch, startOutboxWorker, stopOutboxWorker };

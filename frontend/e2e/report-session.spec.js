@@ -47,8 +47,13 @@ const setupReport = async (page, { refreshSucceeds, providerUnavailable = false,
     if (pathname === `/api/${mode}-items` && request.method() === 'POST') {
       const form = await new globalThis.Response(request.postDataBuffer(), { headers: { 'content-type': request.headers()['content-type'] } }).formData();
       requests.submissions.push(form);
-      return reply(200, { _id: 'submitted-report', itemName: 'Red striped bag' });
+      return reply(200, {
+        _id: 'submitted-report',
+        itemName: 'Red striped bag',
+        images: providerUnavailable ? [{ _id: 'photo', url: '', privacyStatus: 'pending_review' }] : [],
+      });
     }
+    if (pathname === `/api/${mode}-items`) return reply(200, { items: [], pagination: { page: 1, totalPages: 1 } });
     return reply(200, []);
   });
   await page.goto(`/dashboard/report-${mode}`);
@@ -95,7 +100,7 @@ test('failed upload session refresh returns the protected report to login', asyn
   expect(requests.uploads).toBe(1);
 });
 
-test('provider outage keeps the photo in the draft and requires a successful retry', async ({ page }) => {
+test('provider outage lets the report submit with the photo awaiting private review', async ({ page }) => {
   const requests = await setupReport(page, { providerUnavailable: true });
   const retry = page.getByRole('button', { name: 'Retry photo check' });
   await expect(retry).toBeVisible();
@@ -103,16 +108,25 @@ test('provider outage keeps the photo in the draft and requires a successful ret
   await expect(page.getByText(/Preparing images/)).toHaveCount(0);
   await expect(page.locator('#ai-suggestion-title')).toHaveCount(0);
   await expect(page.locator('[aria-labelledby="image-privacy-review-title"] button')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.locator('#photo-step-title')).toBeVisible();
-  await page.getByRole('alert', { name: 'Fix these fields' }).getByRole('button', { name: /Photo check is temporarily unavailable/ }).click();
-  await expect(retry).toBeFocused();
+  const continueButton = page.getByRole('button', { name: 'Continue', exact: true });
+  await continueButton.click();
+  await page.locator('input[name="itemName"]').fill('Red striped bag');
+  await page.locator('#category').fill('Bags');
+  await page.locator('textarea[name="description"]').fill('A red bag with dark stripes.');
+  await continueButton.click();
+  await page.locator('input[name="location"]').fill('SEUSL Main Entrance');
+  await page.locator('input[name="date"]').fill('2025-09-08T03:21');
+  await continueButton.click();
+  const submit = page.getByRole('button', { name: 'Submit report', exact: true });
+  await expect(submit).toBeEnabled();
+  expect(requests.submissions).toHaveLength(0);
+  await submit.click();
+  await expect(page).toHaveURL(/\/dashboard\/my-lost$/);
+  await expect(page.getByText('Report saved. Your photo is private while it awaits review.')).toBeVisible();
   expect(requests.uploads).toBe(1);
   expect(requests.refreshes).toBe(0);
-  await retry.click();
-  await expect(page.locator('#ai-suggestion-title')).toBeVisible();
-  expect(requests.uploads).toBe(2);
-  expect(requests.multipartBodies[1].toString()).toContain('filename="bag.png"');
+  expect(requests.submissions).toHaveLength(1);
+  expect(requests.submissions[0].get('images').name).toBe('bag.png');
 });
 
 for (const mode of ['lost', 'found']) {

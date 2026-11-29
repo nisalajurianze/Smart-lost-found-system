@@ -65,11 +65,7 @@ export const LostItemDetail = () => {
   }, [dispatch, id, isValidId]);
 
   useEffect(() => {
-    if (currentItem?.images && currentItem.images.length > 0) {
-      setActiveImage(currentItem.images[0].url);
-    } else {
-      setActiveImage('');
-    }
+    setActiveImage(currentItem?.images?.find((image) => image.url)?.url || '');
   }, [currentItem]);
 
   useEffect(() => {
@@ -104,7 +100,8 @@ export const LostItemDetail = () => {
     );
   }
 
-  const hasImages = currentItem.images && currentItem.images.length > 0;
+  const visibleImages = (currentItem.images || []).filter((image) => image.url);
+  const hasImages = visibleImages.length > 0;
   const isOwner = (currentItem.userId?._id || currentItem.userId)?.toString() === loggedInUserId?.toString();
   const isConnectedUser = Boolean(loggedInUserId) && currentItem.connectedUserId?.toString() === loggedInUserId.toString();
   const isClaimable = (currentItem.status === 'available' || currentItem.status === 'pending' || currentItem.status === 'matched') && !isOwner && !isConnectedUser && !hasClaimedSession && !hasExistingClaim;
@@ -149,9 +146,9 @@ export const LostItemDetail = () => {
             </div>
 
             {/* Thumbnails */}
-            {hasImages && currentItem.images.length > 1 && (
+            {visibleImages.length > 1 && (
               <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-surface-300 dark:scrollbar-thumb-surface-600">
-                {currentItem.images.map((img, index) => (
+                {visibleImages.map((img, index) => (
                   <button type="button"
                     key={index}
                     onClick={() => setActiveImage(img.url)}
@@ -272,7 +269,7 @@ export const LostItemDetail = () => {
             </div>
 
             <ItemEvidenceSummary item={currentItem} />
-            {isOwner && <AccessibilityCaptionReview reportType="lost" reportId={currentItem._id} image={currentItem.images?.[0]} />}
+            {isOwner && <AccessibilityCaptionReview reportType="lost" reportId={currentItem._id} image={visibleImages[0]} />}
             {isOwner && <PosterGenerator reportType="lost" reportId={currentItem._id} />}
 
             {/* Location & Tags details */}

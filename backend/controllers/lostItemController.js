@@ -10,7 +10,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { paginate, buildSort } from '../utils/pagination.js';
 import { deleteCache } from '../config/redis.js';
 import { uploadMultipleReportImages, deleteMultipleImages } from '../services/cloudinaryService.js';
-import { enqueueItemProcessing } from '../services/outboxService.js';
+import { enqueueItemProcessing, enqueueMediaDeletion, enqueueReportPhotoReview } from '../services/outboxService.js';
 import { resolveItemHandover, cancelItemHandover } from '../services/itemWorkflowService.js';
 import { itemView } from '../utils/serializers.js';
 import { locationIntelligenceView, resolveLocation } from '../services/locationIntelligenceService.js';
@@ -41,9 +41,10 @@ const createLostItem = asyncHandler(async (req, res) => {
   const category = await activeCategory(req.body.category);
   if (!category) throw ApiError.badRequest('Enter a valid category name.');
   const images = await uploadMultipleReportImages(req.files || [], 'lost-items', req.user._id);
-  const session = await mongoose.startSession();
+  let session;
   let item;
   try {
+    session = await mongoose.startSession();
     await session.withTransaction(async () => {
       [item] = await LostItem.create([{
         userId: req.user._id,
@@ -65,11 +66,12 @@ const createLostItem = asyncHandler(async (req, res) => {
         status: 'pending',
       }], { session });
       await enqueueItemProcessing('LostItem', item._id, item.createdAt.getTime(), session);
+      await enqueueReportPhotoReview('LostItem', item._id, images, session);
     });
   } catch (error) {
     await deleteMultipleImages(images);
     throw error;
-  } finally { await session.endSession(); }
+  } finally { await session?.endSession(); }
   await deleteCache(cacheKeys);
   return ApiResponse.created(itemView(item, req.user), 'Lost item reported successfully. Processing was queued reliably.').send(res);
 });
@@ -119,12 +121,10 @@ const updateLostItem = asyncHandler(async (req, res) => {
     if (!category) throw ApiError.badRequest('Enter a valid category name.');
   }
   const requestedDeletes = new Set((Array.isArray(req.body.deletedImages) ? req.body.deletedImages : req.body.deletedImages ? [req.body.deletedImages] : []).map(String));
-  const imagesToDelete = item.images.filter((image) => requestedDeletes.has(image.url));
-  const imagesLeft = item.images.filter((image) => !requestedDeletes.has(image.url));
-  if (imagesLeft.length + (req.files?.length || 0) > 5) throw ApiError.badRequest('Maximum 5 images allowed.');
   const newImages = await uploadMultipleReportImages(req.files || [], 'lost-items', req.user._id);
-  const session = await mongoose.startSession();
+  let session;
   try {
+    session = await mongoose.startSession();
     await session.withTransaction(async () => {
       const current = await LostItem.findById(item._id).session(session);
       if (!current || current.isDeleted || !['pending', 'matched'].includes(current.status)) throw ApiError.conflict('The report changed while it was being edited.');
@@ -142,16 +142,21 @@ const updateLostItem = asyncHandler(async (req, res) => {
       if (req.body.contactPreference !== undefined) current.contactPreference = req.body.contactPreference;
       current.contactVisibility = normalizeReportContactVisibility(req.body.contactVisibility ?? current.contactVisibility);
       if (req.body.tags !== undefined) current.tags = parseTags(req.body.tags);
-      current.images = [...imagesLeft, ...newImages];
+      const shouldRemove = (image) => requestedDeletes.has(String(image._id)) || (image.url && requestedDeletes.has(image.url));
+      const imagesLeft = current.images.filter((image) => !shouldRemove(image));
+      if (imagesLeft.length + newImages.length > 5) throw ApiError.badRequest('Maximum 5 images allowed.');
+      const removedImages = current.images.filter(shouldRemove);
+      if (removedImages.length || newImages.length) current.images = [...imagesLeft, ...newImages];
       await current.save({ session });
-      await enqueueItemProcessing('LostItem', current._id, Date.now(), session);
+      await enqueueMediaDeletion(removedImages, undefined, session);
+      await enqueueItemProcessing('LostItem', current._id, undefined, session);
+      await enqueueReportPhotoReview('LostItem', current._id, newImages, session);
       item.set(current.toObject());
     });
   } catch (error) {
     await deleteMultipleImages(newImages);
     throw error;
-  } finally { await session.endSession(); }
-  await deleteMultipleImages(imagesToDelete);
+  } finally { await session?.endSession(); }
   await deleteCache(cacheKeys);
   return ApiResponse.ok(itemView(item, req.user), 'Lost item updated successfully. Processing was queued reliably.').send(res);
 });
@@ -161,18 +166,22 @@ const deleteLostItem = asyncHandler(async (req, res) => {
   if (!item || item.isDeleted) throw ApiError.notFound('Lost item not found.');
   if (String(item.userId) !== String(req.user._id) && req.user.role !== 'admin') throw ApiError.forbidden('You are not authorised to delete this item.');
   if (item.status === 'in_progress') throw ApiError.conflict('Cancel the active handover before deleting this report.');
-  const images = [...item.images];
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
-      await LostItem.updateOne({ _id: item._id, isDeleted: { $ne: true } }, { $set: { isDeleted: true, isArchived: true, status: 'closed', images: [] } }, { session });
+      const previous = await LostItem.findOneAndUpdate(
+        { _id: item._id, isDeleted: { $ne: true }, status: { $ne: 'in_progress' } },
+        { $set: { isDeleted: true, isArchived: true, status: 'closed', images: [] } },
+        { session, returnDocument: 'before' },
+      );
+      if (!previous) throw ApiError.conflict('The report changed. Refresh it before trying to delete it.');
       await Match.updateMany({ lostItemId: item._id, status: { $ne: 'rejected' } }, { $set: { status: 'rejected' } }, { session });
       await ClaimRequest.updateMany({ lostItemId: item._id, status: 'pending' }, { $set: { status: 'rejected', adminRemark: 'The report was deleted.', reviewedAt: new Date(), reviewedBy: req.user._id } }, { session });
       await ImageAnalysis.deleteMany({ itemId: item._id, itemType: 'LostItem' }).session(session);
       await PosterAsset.updateMany({ reportId: item._id, reportType: 'LostItem' }, { $set: { status: 'deleted' } }, { session });
+      await enqueueMediaDeletion(previous.images, undefined, session);
     });
   } finally { await session.endSession(); }
-  await deleteMultipleImages(images);
   await deleteCache(cacheKeys);
   return ApiResponse.ok(null, 'Lost item deleted successfully.').send(res);
 });

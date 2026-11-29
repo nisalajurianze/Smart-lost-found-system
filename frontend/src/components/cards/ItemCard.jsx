@@ -16,7 +16,7 @@ export const ItemCard = React.memo(({ item, type = 'lost', onFeedback, view = 'g
   const detailPath = itemId ? `${directoryPath}/${encodeURIComponent(itemId)}` : directoryPath;
   const displayLocation = isLost ? item.lostLocation : item.foundLocation;
   const displayDate = isLost ? item.lostDate : item.foundDate;
-  const rawImage = item.images?.[0]?.url || null;
+  const rawImage = item.images?.find((image) => image.url)?.url || null;
   const mainImage = optimizeImageUrl(rawImage, view === 'list' ? 240 : 400);
   const listMode = view === 'list';
 

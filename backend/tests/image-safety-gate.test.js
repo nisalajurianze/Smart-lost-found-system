@@ -4,6 +4,8 @@ import { resetAiProviderStateForTests } from '../services/aiProviderService.js';
 import { reviewReportPhoto, verifyReportImages } from '../services/imageAnalysisService.js';
 import { cloudinary } from '../config/cloudinary.js';
 import { initCloudinary, uploadMultipleReportImages } from '../services/cloudinaryService.js';
+import { reviewPendingReportPhotos } from '../services/reportPhotoReviewService.js';
+import LostItem from '../models/LostItem.js';
 
 const validImage = { buffer: Buffer.from('test-image'), mimetype: 'image/png' };
 const responseFor = (value) => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(value) } }] }) });
@@ -20,6 +22,54 @@ const baseSuggestion = {
   ocrRegions: [],
   safetyLabels: [],
 };
+
+test('deferred review publishes only reviewed image bytes and preserves the identity of the pending photo', async (t) => {
+  const originalEnv = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+    Object.assign(process.env, originalEnv);
+    resetAiProviderStateForTests();
+  });
+  Object.assign(process.env, {
+    AI_ENABLED: 'true', AI_API_KEY: 'test-key', AI_API_URL: 'https://vision.example.test/chat',
+    AI_VISION_PROVIDER: 'primary', AI_VISION_MODEL: 'vision-test', AI_MAX_ATTEMPTS: '1',
+    CLOUDINARY_CLOUD_NAME: 'privacy-test', CLOUDINARY_API_KEY: 'fixture-key', CLOUDINARY_API_SECRET: 'fixture-value',
+  });
+  resetAiProviderStateForTests();
+  assert.equal(initCloudinary(), true);
+
+  const image = { _id: 'pending-photo', privacyStatus: 'pending_review', originalAsset: { publicId: 'lost-items/originals/fixture', format: 'png' } };
+  const updates = [];
+  let uploads = 0;
+  let suggestion = { ...baseSuggestion, privacyWarnings: ['Visible contact label'] };
+  t.mock.method(LostItem, 'findOne', () => ({ select: () => ({ lean: async () => ({ images: [image] }) }) }));
+  t.mock.method(LostItem, 'updateOne', async (filter, update) => {
+    updates.push({ filter, update });
+    return { modifiedCount: 1 };
+  });
+  t.mock.method(global, 'fetch', async (url) => String(url).startsWith('https://vision.example.test/')
+    ? responseFor(suggestion)
+    : new globalThis.Response(validImage.buffer));
+  t.mock.method(cloudinary.uploader, 'upload_stream', (options, done) => ({
+    end(buffer) {
+      uploads += 1;
+      assert.deepEqual(buffer, validImage.buffer);
+      assert.equal(options.type, 'upload');
+      done(null, { public_id: 'public-preview', secure_url: 'https://cdn.example/preview.png', format: 'png', type: 'upload' });
+    },
+  }));
+
+  assert.equal(await reviewPendingReportPhotos('LostItem', 'report'), false);
+  assert.equal(updates[0].update.$set['images.$.privacyStatus'], 'review_rejected');
+  assert.equal(uploads, 0);
+  suggestion = baseSuggestion;
+  assert.equal(await reviewPendingReportPhotos('LostItem', 'report'), true);
+  assert.equal(updates[1].filter.images.$elemMatch._id, image._id);
+  assert.equal(updates[1].filter.images.$elemMatch.privacyStatus, 'pending_review');
+  assert.equal(updates[1].update.$set['images.$.privacyStatus'], 'safe_public');
+  assert.equal(updates[1].update.$set['images.$.url'], 'https://cdn.example/preview.png');
+  assert.equal(uploads, 1);
+});
 
 test('server image gate accepts only an explicit safe physical item result', async () => {
   const originalFetch = global.fetch;
@@ -170,8 +220,12 @@ test('public report storage accepts a clear item while blocking missing or flagg
   assert.deepEqual(stored, []);
 
   replies = [{ ...baseSuggestion, ocrRegions: undefined }];
-  await assert.rejects(() => uploadMultipleReportImages([validImage], 'lost-items'), { code: 'IMAGE_SAFETY_UNAVAILABLE' });
-  assert.deepEqual(stored, []);
+  const [pending] = await uploadMultipleReportImages([validImage], 'lost-items');
+  assert.equal(pending.privacyStatus, 'pending_review');
+  assert.equal(pending.url, '');
+  assert.equal(pending.originalAsset.deliveryType, 'authenticated');
+  assert.deepEqual(stored.map(({ type }) => type), ['authenticated']);
+  stored.length = 0;
 
   replies = [{ ...baseSuggestion, ocrRegions: [{ category: 'item-marking', text: 'Logitech G502' }] }];
   const [safeImage] = await uploadMultipleReportImages([validImage], 'lost-items');

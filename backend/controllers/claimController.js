@@ -203,8 +203,8 @@ const reviewClaimRequest = asyncHandler(async (req, res) => {
       if (claim.status !== 'pending') throw ApiError.conflict(`This claim has already been ${claim.status}.`);
       const { itemType, itemId, Model } = targetInfo(claim);
       const item = await Model.findById(itemId).populate('userId').session(dbSession);
-      if (!item) throw ApiError.notFound('Target item not found.');
-      const isReporter = item.userId._id.toString() === req.user._id.toString();
+      if (!item || item.isDeleted || item.isArchived) throw ApiError.notFound('Target item not found.');
+      const isReporter = String(item.userId?._id) === String(req.user._id);
       if (req.user.role !== 'admin' && !isReporter) throw ApiError.forbidden('Only the reporter or an administrator can review this claim.');
       const claimant = await User.findById(claim.claimantId).session(dbSession);
       if (!claimant) throw ApiError.notFound('Claimant not found.');
@@ -232,7 +232,7 @@ const reviewClaimRequest = asyncHandler(async (req, res) => {
           const ReciprocalModel = itemType === 'FoundItem' ? LostItem : FoundItem;
           const reciprocalId = itemType === 'FoundItem' ? match.lostItemId : match.foundItemId;
           const reciprocal = await ReciprocalModel.findById(reciprocalId).session(dbSession);
-          if (!reciprocal || reciprocal.userId.toString() !== claimant._id.toString()) throw ApiError.conflict('Reciprocal report is unavailable or changed ownership.');
+          if (!reciprocal || reciprocal.isDeleted || reciprocal.isArchived || String(reciprocal.userId) !== String(claimant._id)) throw ApiError.conflict('Reciprocal report is unavailable or changed ownership.');
           if (['claimed', 'closed', 'in_progress'].includes(reciprocal.status)) throw ApiError.conflict('Reciprocal report is no longer available.');
           reciprocal.status = 'in_progress'; reciprocal.connectedUserId = item.userId._id; reciprocal.connectedAt = new Date(); reciprocal.reminderSent = false;
           await reciprocal.save({ session: dbSession });

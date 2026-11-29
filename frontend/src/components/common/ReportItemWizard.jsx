@@ -311,14 +311,12 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
           setForm((current) => current.category ? current : { ...current, category: firstSuggestion.category.trim() });
         }
       }
-      if (newReviews.some((review) => review.status === 'scan-unavailable')) {
-        const message = [...rejectionMessages, t('report.imageReviewUnavailable')].join('\n');
-        setErrors((current) => ({ ...current, images: message }));
-        toast.error(message, { id: toastId });
-      } else if (rejectedKeys.size > 0) {
+      if (rejectedKeys.size > 0) {
         const message = rejectionMessages.join('\n');
         setErrors((current) => ({ ...current, images: message }));
         toast.error(message, { id: toastId });
+      } else if (newReviews.some((review) => review.status === 'scan-unavailable')) {
+        toast(t('report.imageReviewUnavailable'), { id: toastId });
       } else {
         toast.success(t('report.privacyReady'), { id: toastId });
       }
@@ -378,7 +376,7 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
         return next;
       });
       const results = [...rescans.values()];
-      if (results.some((entry) => entry.unavailable)) toast.error(t('report.imageReviewUnavailable'), { id: toastId });
+      if (results.some((entry) => entry.unavailable)) toast(t('report.imageReviewUnavailable'), { id: toastId });
       else if (results.some((entry) => !entry.safe)) toast(t('report.redactionNeedsReview'), { id: toastId });
       else toast.success(t('report.privacyRedacted'), { id: toastId });
     } catch (error) {
@@ -418,10 +416,9 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
     else if (Number.isNaN(new Date(form.date).getTime()) || new Date(form.date) > new Date()) next.date = t('report.dateFuture');
     const activeImageKeys = new Set(images.map(imageFileKey));
     const completedReviews = new Set(imagePrivacyReviews.filter((review) => (
-      ['safe', 'redacted', 'manually-reviewed'].includes(review.status)
+      ['safe', 'redacted', 'manually-reviewed', 'scan-unavailable'].includes(review.status)
     )).map((review) => review.key));
     if (photoWorkPending) next.images = t('report.waitPrivacy');
-    else if (hasUnavailableReview) next.images = t('report.imageReviewUnavailable');
     else if ([...activeImageKeys].some((key) => !completedReviews.has(key))) next.images = t('report.resolvePrivacy');
     return next;
   };
@@ -477,7 +474,8 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
     }
   };
 
-  const goNext = () => {
+  const goNext = (event) => {
+    event.preventDefault();
     if (navigationBusy) return;
     const relevant = Object.fromEntries(Object.entries(validate()).filter(([field]) => fieldStep[field] === step));
     if (Object.keys(relevant).length) {
@@ -552,15 +550,18 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
       data.append('contactPreference', form.contactPreference);
       data.append('contactVisibility', form.contactVisibility);
       for (const field of ['tags', 'brand', 'model', 'colors', 'material', 'uniqueFeatures']) data.append(field, form[field]);
-      deletedImages.forEach((url) => data.append('deletedImages', url));
+      deletedImages.forEach((identifier) => data.append('deletedImages', identifier));
       images.forEach((image) => data.append('images', image));
+      let savedReport;
       if (isEdit) {
-        await dispatch(isLost ? updateLostReport({ id: itemId, formData: data, onUploadProgress: handleUploadProgress }) : updateFoundReport({ id: itemId, formData: data, onUploadProgress: handleUploadProgress })).unwrap();
+        savedReport = await dispatch(isLost ? updateLostReport({ id: itemId, formData: data, onUploadProgress: handleUploadProgress }) : updateFoundReport({ id: itemId, formData: data, onUploadProgress: handleUploadProgress })).unwrap();
       } else {
-        await dispatch(isLost ? createNewLostReport({ formData: data, onUploadProgress: handleUploadProgress }) : createNewFoundReport({ formData: data, onUploadProgress: handleUploadProgress })).unwrap();
+        savedReport = await dispatch(isLost ? createNewLostReport({ formData: data, onUploadProgress: handleUploadProgress }) : createNewFoundReport({ formData: data, onUploadProgress: handleUploadProgress })).unwrap();
       }
       localStorage.removeItem(draftKey);
-      toast.success(t('report.success', { type: t(isLost ? 'report.lost' : 'report.found'), action: t(isEdit ? 'report.updated' : 'report.submitted') }));
+      toast.success(savedReport?.images?.some((image) => image.privacyStatus === 'pending_review')
+        ? t('report.savedWithPendingPhoto')
+        : t('report.success', { type: t(isLost ? 'report.lost' : 'report.found'), action: t(isEdit ? 'report.updated' : 'report.submitted') }));
       navigate(isLost ? '/dashboard/my-lost' : '/dashboard/my-found');
     } catch (error) {
       const fieldErrors = reportErrorsForForm(error, t('report.submitFailed', { action: t(isEdit ? 'report.update' : 'report.submit') }));
@@ -576,10 +577,10 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
   };
 
   const removeExistingImage = (image) => {
-    const identifier = image?.url || image?.secureUrl || image?.publicId || image;
+    const identifier = image?._id || image?.url || image;
     if (!identifier) return;
     setDeletedImages((current) => current.includes(identifier) ? current : [...current, identifier]);
-    setExistingImages((current) => current.filter((candidate) => (candidate?.url || candidate?.secureUrl || candidate?.publicId || candidate) !== identifier));
+    setExistingImages((current) => current.filter((candidate) => candidate !== image));
   };
 
   const handleProfileModalClose = () => {
@@ -725,8 +726,12 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
                 <h3 className="mb-2 text-sm font-semibold text-surface-700 dark:text-surface-200">{t('report.existingImages')}</h3>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {existingImages.map((image, index) => (
-                    <div key={image.publicId || image.url || index} className="relative overflow-hidden rounded-xl border border-surface-200 dark:border-surface-700">
-                      <img src={image.url || image.secureUrl || image} alt={t('report.existingAlt', { index: index + 1 })} className="h-32 w-full object-cover" />
+                    <div key={image._id || image.url || index} className="relative overflow-hidden rounded-xl border border-surface-200 dark:border-surface-700">
+                      {image.url ? (
+                        <img src={image.url} alt={t('report.existingAlt', { index: index + 1 })} className="h-32 w-full object-cover" />
+                      ) : (
+                        <p className="flex h-32 items-center p-3 pr-12 text-sm">{t(image.privacyStatus === 'pending_review' ? 'report.photoPending' : 'report.photoNeedsReplacement')}</p>
+                      )}
                       <button type="button" onClick={() => removeExistingImage(image)} className="absolute right-2 top-2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/75 text-white" aria-label={t('report.removeExisting', { index: index + 1 })}>
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -739,9 +744,12 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
               <ImageUpload images={images} onChange={handleImageChange} onPreparingChange={setIsPreparingPhoto} disabled={isPrivacyScanning || isRedacting} maxFiles={Math.max(0, 5 - existingImages.length)} />
             </div>
             {hasUnavailableReview && (
-              <Button type="button" data-report-photo-correction variant="outline" onClick={() => handleImageChange(images)} disabled={photoWorkPending}>
-                {t('report.retryPhotoReview')}
-              </Button>
+              <div className="mt-3 space-y-2" role="status">
+                <p className="text-sm">{t('report.imageReviewUnavailable')}</p>
+                <Button type="button" data-report-photo-correction variant="outline" onClick={() => handleImageChange(images)} disabled={photoWorkPending}>
+                  {t('report.retryPhotoReview')}
+                </Button>
+              </div>
             )}
             <ImagePrivacyReview
               reviews={imagePrivacyReviews}
@@ -852,6 +860,7 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
           <Button type="button" variant="outline" onClick={() => goToStep(step - 1)} disabled={step === 1 || navigationBusy} icon={<ChevronLeft className="h-4 w-4" />}>{t('report.back')}</Button>
           {step < 4 ? (
             <Button
+              key="continue"
               type="button"
               onClick={goNext}
               disabled={navigationBusy}
@@ -861,6 +870,7 @@ const ReportItemWizard = ({ mode, itemId = null }) => {
             </Button>
           ) : (
             <Button
+              key="submit"
               id="report-submit"
               type="submit"
               variant="success"

@@ -351,7 +351,7 @@ A toggle switch changes CSS configurations:
 ## 25. CI/CD Pipeline Workflow
 
 - [Production Verification](./.github/workflows/ci.yml) runs clean installs, lint, unit tests, dependency audits, a frontend build, MongoDB transaction tests and a container authentication smoke test.
-- [Security Analysis](./.github/workflows/security.yml) runs CodeQL and secret scanning.
+- Production Verification runs CodeQL and secret scanning before the container smoke check.
 - [Build Release Candidate](./.github/workflows/deploy.yml) builds release images on manual dispatch.
 
 ---

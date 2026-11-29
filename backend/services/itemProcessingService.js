@@ -11,7 +11,7 @@ const processItem = async (itemType, itemId) => {
   const Model = itemType === 'LostItem' ? LostItem : FoundItem;
   const item = await Model.findById(itemId);
   if (!item || item.isDeleted || item.isArchived) return null;
-  const firstImage = item.images?.[0];
+  const firstImage = item.images?.find((image) => image.privacyStatus === 'safe_public');
   const imageUrl = firstImage?.originalAsset?.publicId
     ? (privateAssetView(firstImage.originalAsset)?.url || '')
     : (firstImage?.url || '');
@@ -22,12 +22,16 @@ const processItem = async (itemType, itemId) => {
     ...(analysis?.labels || []).map((entry) => String(entry).toLowerCase()),
     ...(analysis?.colors || []).map((entry) => String(entry).toLowerCase()),
   ])].slice(0, 30);
-  if (item.images?.[0] && analysis?.accessibilityCaption?.draft) {
-    item.images[0].accessibilityAlt = {
+  if (firstImage && analysis?.accessibilityCaption?.draft) {
+    await Model.updateOne({
+      _id: item._id,
+      isDeleted: { $ne: true },
+      images: { $elemMatch: { _id: firstImage._id, 'accessibilityAlt.status': { $ne: 'approved' } } },
+    }, { $set: { 'images.$.accessibilityAlt': {
       text: String(analysis.accessibilityCaption.draft).slice(0, 500),
       language: analysis.accessibilityCaption.language || 'en',
       status: 'draft',
-    };
+    } } });
   }
   const intelligence = await assessReport({
     report: item.toObject(),

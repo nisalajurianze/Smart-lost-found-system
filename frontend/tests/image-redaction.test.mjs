@@ -25,13 +25,14 @@ test('every new public image receives an independent privacy review', () => {
   assert.match(review, /report\.privacyReviewDesc/);
 });
 
-test('sensitive or unavailable scans block progress and unavailable scans can be retried', () => {
+test('known privacy issues block progress and unavailable scans can be retried or deferred', () => {
   assert.match(wizard, /report\.resolvePrivacy/);
   assert.match(review, /report\.privacyPixelate/);
   assert.match(review, /report\.privacyManualConfirm/);
   assert.match(review, /!review\.scanUnavailable/);
   assert.match(wizard, /suggestion\.isItemPhoto !== true/);
-  assert.match(wizard, /hasUnavailableReview\) next\.images/);
+  assert.doesNotMatch(wizard, /hasUnavailableReview\) next\.images/);
+  assert.match(wizard, /savedWithPendingPhoto/);
   assert.match(wizard, /onClick=\{\(\) => handleImageChange\(images\)\}/);
   assert.match(wizard, /report\.imageReviewUnavailable/);
 });
