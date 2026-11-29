@@ -67,11 +67,11 @@ test('SMTP transport enforces authenticated TLS', () => {
   assert.equal(implicitTls.tls.rejectUnauthorized, true);
 });
 
-test('security workflow pins gitleaks and grants write permission only to CodeQL', () => {
-  const workflow = fs.readFileSync(path.join(repositoryRoot, '.github/workflows/security.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(workflow, /^permissions: \{\}$/m);
-  assert.match(workflow, /codeql:\n\s+runs-on: ubuntu-latest\n\s+permissions:\n\s+contents: read\n\s+security-events: write/);
-  assert.match(workflow, /secret-scan:\n\s+runs-on: ubuntu-latest\n\s+permissions:\n\s+contents: read/);
+test('production verification makes both security checks prerequisites and grants write permission only to CodeQL', () => {
+  const workflow = fs.readFileSync(path.join(repositoryRoot, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(workflow, /^permissions:\n {2}contents: read$/m);
+  assert.match(workflow, / {2}codeql:\n(?: {4}.*\n)*? {4}permissions:\n {6}contents: read\n {6}security-events: write/);
+  assert.match(workflow, /needs: \[[^\n]+codeql, secret-scan\]/);
   assert.match(workflow, /gitleaks\/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3\.0\.0/);
   assert.doesNotMatch(workflow, /gitleaks\/gitleaks-action@(v\d+|master|main)\b/);
 });

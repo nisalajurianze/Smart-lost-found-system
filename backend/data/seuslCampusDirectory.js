@@ -60,6 +60,10 @@ const campusDirectory = [
     ['bursar-office', 'Bursar’s Office', ['bursar office', 'bursar']],
     ['examinations-office', 'Examination Division', ['exam branch', 'exam office', 'examination division']],
     ['establishments-office', 'Establishments Division', ['establishment branch', 'establishments division']],
+    ['capital-works-planning', 'Capital Works and Planning Division', ['capital works', 'capital works office', 'planning division']],
+    ['legal-documentation', 'Legal and Documentations Division', ['legal office', 'legal division', 'legal and documentations']],
+    ['works-maintenance', 'Works and Maintenance Division', ['maintenance office', 'works and maintenance', 'works division']],
+    ['right-to-information', 'Right to Information Office', ['right to information', 'rti office']],
   ]),
   ...campusPlaces('administrative office', `${official}financialadmin/index.php`, [
     ['accounts-budget', 'Accounts and Budget Division', ['accounts office', 'accounts and budget division']],

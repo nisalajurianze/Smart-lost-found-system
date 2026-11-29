@@ -87,8 +87,9 @@ export const approveAccessibilityCaption = asyncHandler(async (req, res) => {
   const text = String(req.body?.text || '').normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, 500);
   const language = ['en', 'si', 'ta', 'singlish'].includes(req.body?.language) ? req.body.language : 'en';
   if (text.length < 5) throw ApiError.badRequest('Image description must contain at least five characters.');
-  if (!item.images?.[0]) throw ApiError.badRequest('This report has no image to describe.');
-  item.images[0].accessibilityAlt = { text, language, status: 'approved' };
+  const firstVisible = item.images?.find((image) => image.url);
+  if (!firstVisible) throw ApiError.badRequest('This report has no image to describe.');
+  firstVisible.accessibilityAlt = { text, language, status: 'approved' };
   await item.save();
   await ImageAnalysis.updateOne({ itemType, itemId: item._id }, { $set: { 'accessibilityCaption.approved': text, 'accessibilityCaption.language': language, 'accessibilityCaption.status': 'approved' } });
   return ApiResponse.ok({ text, language, status: 'approved' }, 'Accessibility image description approved.').send(res);

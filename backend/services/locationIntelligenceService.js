@@ -21,14 +21,19 @@ const indexLocation = (location) => ({
 });
 
 const catalog = locations.filter((location) => location.verificationStatus !== 'archived' && location.verificationStatus !== 'temporarily-closed');
+let approvedLocations = [];
 let indexedLocations = catalog.map(indexLocation);
 
 const setApprovedLocationKnowledge = (records = []) => {
-  const approved = Array.isArray(records) ? records.filter((record) => record?.id && record?.canonicalName) : [];
+  approvedLocations = Array.isArray(records) ? records.filter((record) => record?.id && record?.canonicalName) : [];
   const byId = new Map();
-  [...catalog, ...approved].forEach((location) => byId.set(location.id, indexLocation(location)));
+  [...catalog, ...approvedLocations].forEach((location) => byId.set(location.id, indexLocation(location)));
   indexedLocations = [...byId.values()];
 };
+
+export const getLocationCatalog = () => [...new Map(
+  [...locations, ...approvedLocations].map((location) => [location.id, location]),
+).values()];
 
 const resolveLocation = (value) => {
   const input = normalise(value);

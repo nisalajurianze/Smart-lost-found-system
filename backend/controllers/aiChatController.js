@@ -22,6 +22,7 @@ import {
 import { buildConversationalReportDraft } from '../services/conversationalReportService.js';
 import { inspectAIInput } from '../services/aiSafetyService.js';
 import { applyAssistantSessionTurn, readAssistantSessionForSearch } from '../services/conversationStateService.js';
+import { itemView } from '../utils/serializers.js';
 import { buildRecoveryGuidance, isRecoveryQuery } from '../services/recoveryGuidanceService.js';
 import { correctSearchText } from '../services/spellingCorrectionService.js';
 import { rerankHybridCandidate } from '../services/semanticSearchService.js';
@@ -221,11 +222,17 @@ const publicItem = (item, itemType, scored) => ({
 });
 
 const candidateQuery = (statuses, terms) => {
-  const fields = ['itemName', 'category', 'description', 'tags', 'aiKeywords', 'lostLocation', 'foundLocation'];
+  const fields = ['itemName', 'category', 'description', 'brand', 'model', 'colors'];
   const clauses = [];
   for (const term of terms.slice(0, 24)) {
     const regex = new RegExp(escapeRegex(term), 'i');
     for (const field of fields) clauses.push({ [field]: regex });
+    clauses.push({
+      'locationIntelligence.canonicalName': regex,
+      'locationIntelligence.sensitivity': 'public',
+      'locationIntelligence.needsReview': false,
+      'locationIntelligence.verificationStatus': { $in: ['map-source-verified', 'field-verified', 'university-approved'] },
+    });
   }
   return {
     status: { $in: statuses },
@@ -236,7 +243,7 @@ const candidateQuery = (statuses, terms) => {
 };
 
 const searchModel = async (Model, itemType, statuses, searchMessage, terms) => {
-  const projection = 'itemName category description brand model colors uniqueFeatures lostLocation foundLocation lostDate foundDate images status createdAt tags aiKeywords';
+  const projection = 'itemName category description brand model colors uniqueFeatures lostLocation foundLocation locationIntelligence lostDate foundDate images status createdAt tags';
   const baseQuery = { status: { $in: statuses }, isDeleted: { $ne: true }, isArchived: { $ne: true } };
   const [lexicalCandidates, recentCandidates] = await Promise.all([
     Model.find(candidateQuery(statuses, terms)).select(projection).sort({ createdAt: -1 }).limit(MAX_CANDIDATES_PER_MODEL).lean(),
@@ -246,9 +253,10 @@ const searchModel = async (Model, itemType, statuses, searchMessage, terms) => {
 
   return candidates
     .map((item) => {
-      const lexical = scoreCandidate(item, searchMessage, terms);
-      const hybrid = rerankHybridCandidate(item, searchMessage, lexical);
-      return { item, scored: { ...lexical, ...hybrid, confidence: confidenceForScore(hybrid.score) } };
+      const view = itemView(item, null);
+      const lexical = scoreCandidate(view, searchMessage, terms);
+      const hybrid = rerankHybridCandidate(view, searchMessage, lexical);
+      return { item: view, scored: { ...lexical, ...hybrid, confidence: confidenceForScore(hybrid.score) } };
     })
     .filter(({ scored }) => scored.score >= 18)
     .map(({ item, scored }) => publicItem(item, itemType, scored));

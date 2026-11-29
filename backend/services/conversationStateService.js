@@ -50,7 +50,7 @@ const draftFieldsFromSlots = (slots) => ({
   brand: valueOf(slots.brand), model: valueOf(slots.model), description: valueOf(slots.description),
   uniqueFeatures: valueOf(slots.uniqueFeatures), location: valueOf(slots.location), date: valueOf(slots.date),
   storedAt: valueOf(slots.storedAt),
-  tags: [...new Set([valueOf(slots.itemName), ...String(valueOf(slots.colors)).split(','), valueOf(slots.location)].map((entry) => cleanText(entry, 100)).filter(Boolean))].join(', '),
+  tags: [...new Set([valueOf(slots.itemName), ...String(valueOf(slots.colors)).split(',')].map((entry) => cleanText(entry, 100)).filter(Boolean))].join(', '),
 });
 
 const missingFields = (reportType, fields) => [

@@ -3,6 +3,58 @@ import assert from 'node:assert/strict';
 
 const enabled = process.env.RUN_DB_INTEGRATION === 'true' && Boolean(process.env.MONGO_URI || process.env.MONGODB_URI);
 
+test('report edits preserve newer photos and deletion respects a newly started handover', { skip: !enabled }, async (t) => {
+  const mongoose = (await import('mongoose')).default;
+  const LostItem = (await import('../models/LostItem.js')).default;
+  const FoundItem = (await import('../models/FoundItem.js')).default;
+  const OutboxEvent = (await import('../models/OutboxEvent.js')).default;
+  const { updateLostItem, deleteLostItem } = await import('../controllers/lostItemController.js');
+  const { updateFoundItem, deleteFoundItem } = await import('../controllers/foundItemController.js');
+  const invoke = (handler, req) => new Promise((resolve, reject) => {
+    handler(req, { status: () => ({ json: ({ data }) => resolve(data) }) }, reject);
+  });
+  const startSession = mongoose.startSession.bind(mongoose);
+  let commitBeforeTransaction;
+  t.mock.method(mongoose, 'startSession', async (...args) => {
+    const commit = commitBeforeTransaction;
+    commitBeforeTransaction = null;
+    await commit?.();
+    return startSession(...args);
+  });
+
+  await mongoose.connect(process.env.MONGO_URI || process.env.MONGODB_URI, { dbName: `smart_lf_report_concurrency_${Date.now()}` });
+  try {
+    for (const [type, Model, update, remove] of [
+      ['lost', LostItem, updateLostItem, deleteLostItem],
+      ['found', FoundItem, updateFoundItem, deleteFoundItem],
+    ]) {
+      const userId = new mongoose.Types.ObjectId();
+      const oldPhoto = { _id: new mongoose.Types.ObjectId(), url: 'https://example.test/old.png', publicId: `old-${type}`, privacyStatus: 'safe_public' };
+      const newerPhoto = { _id: new mongoose.Types.ObjectId(), url: 'https://example.test/new.png', publicId: `new-${type}`, privacyStatus: 'safe_public' };
+      const report = await Model.create({
+        userId, itemName: 'Red bag', category: 'Bags', description: 'Red bag with a black zipper.',
+        [`${type}Location`]: 'SEUSL Main Library', [`${type}Date`]: new Date(), images: [oldPhoto],
+      });
+      const request = { user: { _id: userId }, params: { id: report._id } };
+      commitBeforeTransaction = () => Model.updateOne({ _id: report._id }, { $push: { images: newerPhoto } });
+      const edited = await invoke(update, { ...request, body: { deletedImages: String(oldPhoto._id) } });
+      assert.deepEqual(edited.images.map(({ publicId }) => publicId), [newerPhoto.publicId]);
+      assert.equal(await OutboxEvent.countDocuments({ type: 'media.delete', 'payload.assets.publicId': oldPhoto.publicId }), 1);
+
+      commitBeforeTransaction = () => Model.updateOne({ _id: report._id }, { $set: { status: 'in_progress' } });
+      await assert.rejects(invoke(remove, request), { statusCode: 409 });
+      const current = await Model.findById(report._id);
+      assert.equal(current.status, 'in_progress');
+      assert.equal(current.isDeleted, false);
+      assert.equal(current.images[0].publicId, newerPhoto.publicId);
+      assert.equal(await OutboxEvent.countDocuments({ type: 'media.delete', 'payload.assets.publicId': newerPhoto.publicId }), 0);
+    }
+  } finally {
+    await mongoose.connection.dropDatabase().catch(() => undefined);
+    await mongoose.disconnect();
+  }
+});
+
 test('multiple manual reports can be submitted alongside legacy null IDs and unique assistant IDs', { skip: !enabled }, async () => {
   const mongoose = (await import('mongoose')).default;
   const LostItem = (await import('../models/LostItem.js')).default;

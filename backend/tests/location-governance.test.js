@@ -40,6 +40,13 @@ test('the admin directory lists referenced locations without querying the sugges
   const library = await list({ search: 'ஒலுவில் பொது நூலகம்', status: 'map-source-verified' });
   assert.deepEqual(library.records.map(({ id }) => id), ['oluvil-public-library']);
   assert.equal((await list({ search: 'hospital road' })).records[0].id, 'oluvil-hospital-road');
+  assert.equal((await list({ search: 'right to information' })).records[0].id, 'seusl-right-to-information');
+  setApprovedLocationKnowledge([{ id: 'approved-location', canonicalName: 'Reviewed Study Annex', area: 'Oluvil Campus', verificationStatus: 'field-verified' }]);
+  try {
+    assert.equal((await list({ search: 'study annex' })).records[0].id, 'approved-location');
+  } finally {
+    setApprovedLocationKnowledge([]);
+  }
 });
 
 test('local landmarks resolve precisely and residence candidates remain approximate', () => {

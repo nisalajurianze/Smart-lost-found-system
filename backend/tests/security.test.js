@@ -71,11 +71,29 @@ test('report uploads keep authenticated originals separate from stored public-sa
   const found = fs.readFileSync(new URL('../controllers/foundItemController.js', import.meta.url), 'utf8');
   assert.match(service, /authenticated:\s*true/);
   assert.match(service, /flags:\s*'force_strip'/);
-  assert.match(service, /await verifyReportImages\(files, ownerId\)/);
+  assert.match(service, /await verifyReportImages\(files, ownerId, \{ deferUnavailable: true \}\)/);
   assert.doesNotMatch(service, /effect:\s*'pixelate:/);
   assert.match(service, /privacyStatus:\s*'safe_public'/);
   assert.match(lost, /uploadMultipleReportImages\(req\.files \|\| \[\], 'lost-items', req\.user\._id\)/);
   assert.match(found, /uploadMultipleReportImages\(req\.files \|\| \[\], 'found-items', req\.user\._id\)/);
+});
+
+test('public reports exclude private location tags, pending photos and internal report data', () => {
+  const report = {
+    _id: 'report', userId: { _id: 'owner' }, foundLocation: 'Private storage room', storedAt: 'Locker aisle',
+    tags: ['bag', 'private storage room', 'Locker aisle'], assistantSubmissionId: 'internal',
+    duplicateCandidates: [{ itemId: 'internal match' }], aiKeywords: ['private storage room'],
+    images: [{ _id: 'photo', url: '', privacyStatus: 'pending_review', originalAsset: { publicId: 'private' } }],
+  };
+  const anonymous = itemView(report, null);
+  assert.deepEqual(anonymous.tags, ['bag']);
+  assert.deepEqual(anonymous.images, []);
+  for (const field of ['assistantSubmissionId', 'duplicateCandidates', 'aiKeywords']) {
+    assert.equal(Object.hasOwn(anonymous, field), false);
+  }
+  const owner = itemView(report, { _id: 'owner' });
+  assert.equal(owner.images[0].privacyStatus, 'pending_review');
+  assert.equal(owner.images[0].originalAsset, undefined);
 });
 
 test('restricted public location intelligence withholds exact canonical identity', () => {

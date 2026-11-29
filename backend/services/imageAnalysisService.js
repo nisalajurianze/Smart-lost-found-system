@@ -280,10 +280,15 @@ const reportPhotoError = (code, status, message) => {
   return error;
 };
 
-const verifyReportImages = async (files = [], ownerId) => {
+const verifyReportImages = async (files = [], ownerId, { deferUnavailable = false } = {}) => {
+  const pending = new Set();
   for (const file of files) {
     const key = reportPhotoKey(file, ownerId);
     if (key && approvedReportPhotos.get(key) > Date.now()) continue;
+    if (pending.size) {
+      pending.add(file);
+      continue;
+    }
     let suggestion;
     try {
       suggestion = await suggestDetailsFromImage(reportPhotoData(file), { forPublicUpload: true });
@@ -291,6 +296,10 @@ const verifyReportImages = async (files = [], ownerId) => {
       if (error.code === 'IMAGE_PRIVACY_REVIEW') throw error;
       if (error.code === 'IMAGE_POLICY_REFUSAL') {
         throw reportPhotoError('IMAGE_NOT_ALLOWED', 400, 'The AI provider declined to analyze this image under its safety policy. Upload a different photo of the item.');
+      }
+      if (deferUnavailable) {
+        pending.add(file);
+        continue;
       }
       const wrapped = reportPhotoError('IMAGE_SAFETY_UNAVAILABLE', 503, 'Image safety verification is temporarily unavailable. Remove the photo or retry.');
       wrapped.cause = error;
@@ -301,7 +310,7 @@ const verifyReportImages = async (files = [], ownerId) => {
     }
     if (key) rememberReportPhotoApproval(key);
   }
-  return true;
+  return deferUnavailable ? pending : true;
 };
 
 const keywordValidator = (value) => Array.isArray(value.keywords);

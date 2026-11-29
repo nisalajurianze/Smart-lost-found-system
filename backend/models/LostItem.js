@@ -50,11 +50,11 @@ const lostItemSchema = new mongoose.Schema(
     images: {
       type: [
         {
-          url: { type: String, required: true },
+          url: { type: String, required() { return ['safe_public', 'legacy_unreviewed'].includes(this.privacyStatus); } },
           publicId: { type: String, default: '' },
           format: { type: String, default: '' },
           deliveryType: { type: String, enum: ['upload', 'authenticated'], default: 'upload' },
-          privacyStatus: { type: String, enum: ['safe_public', 'legacy_unreviewed'], default: 'legacy_unreviewed' },
+          privacyStatus: { type: String, enum: ['safe_public', 'legacy_unreviewed', 'pending_review', 'review_rejected', 'review_unavailable'], default: 'legacy_unreviewed' },
           accessibilityAlt: {
             text: { type: String, default: '', maxlength: 500 },
             language: { type: String, enum: ['en', 'si', 'ta', 'singlish'], default: 'en' },

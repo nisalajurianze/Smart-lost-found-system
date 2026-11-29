@@ -1,9 +1,8 @@
 import LocationKnowledge from '../models/LocationKnowledge.js';
-import locations from '../data/seuslLocations.js';
 import ApiError from '../utils/apiError.js';
 import ApiResponse from '../utils/apiResponse.js';
 import asyncHandler from '../utils/asyncHandler.js';
-import { needsLocationClarification, normalizeLocation, publicLocationMatches, publicLocationView, resolveLocation } from '../services/locationIntelligenceService.js';
+import { getLocationCatalog, needsLocationClarification, normalizeLocation, publicLocationMatches, publicLocationView, resolveLocation } from '../services/locationIntelligenceService.js';
 import { ACTIVE_STATUSES, refreshApprovedLocations } from '../services/locationKnowledgeBootstrapService.js';
 
 const clean = (value, max = 180) => String(value || '').normalize('NFKC').trim().slice(0, max);
@@ -50,7 +49,7 @@ const listLocationKnowledge = asyncHandler(async (req, res) => {
 
   if (req.query.scope === 'catalog') {
     const terms = normalizeLocation(search).split(' ').filter(Boolean);
-    const matching = locations.filter((location) => {
+    const matching = getLocationCatalog().filter((location) => {
       if (status && location.verificationStatus !== status) return false;
       const searchable = normalizeLocation([
         location.canonicalName, location.area, location.campus, location.category, location.administrativeArea,

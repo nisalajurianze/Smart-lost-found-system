@@ -29,24 +29,26 @@ const uploadImage = (fileBuffer, folder = 'smart-lf', options = {}) => {
   });
 };
 
-const uploadReportImage = async (fileBuffer, folder) => {
+const publicReportImageOptions = {
+  transformation: [{ width: 900, height: 900, crop: 'limit', quality: 75, flags: 'force_strip' }],
+};
+
+const publishReviewedReportImage = (buffer, folder) => uploadImage(buffer, `${folder}/public-safe`, publicReportImageOptions);
+
+const uploadReportImage = async (fileBuffer, folder, pending) => {
   const original = await uploadImage(fileBuffer, `${folder}/originals`, {
     authenticated: true,
     transformation: [{ width: 2000, height: 2000, crop: 'limit', quality: 90, flags: 'strip_profile' }],
   });
+  const originalAsset = { publicId: original.publicId, format: original.format, deliveryType: 'authenticated' };
+  if (pending) return { url: '', privacyStatus: 'pending_review', originalAsset };
   try {
     // The public copy is created only after the server clears the submitted image for publication.
-    const publicCopy = await uploadImage(fileBuffer, `${folder}/public-safe`, {
-      transformation: [{ width: 900, height: 900, crop: 'limit', quality: 75, flags: 'force_strip' }],
-    });
+    const publicCopy = await publishReviewedReportImage(fileBuffer, folder);
     return {
       ...publicCopy,
       privacyStatus: 'safe_public',
-      originalAsset: {
-        publicId: original.publicId,
-        format: original.format,
-        deliveryType: original.deliveryType || 'authenticated',
-      },
+      originalAsset,
     };
   } catch (error) {
     await deleteImage(original).catch(() => undefined);
@@ -83,10 +85,10 @@ const uploadMultipleImages = async (files = [], folder = 'smart-lf', options = {
 
 const uploadMultipleReportImages = async (files = [], folder = 'smart-lf', ownerId) => {
   if (!files.length) return [];
-  await verifyReportImages(files, ownerId);
+  const pending = await verifyReportImages(files, ownerId, { deferUnavailable: true });
   const uploaded = [];
   try {
-    for (const file of files) uploaded.push(await uploadReportImage(file.buffer, folder));
+    for (const file of files) uploaded.push(await uploadReportImage(file.buffer, folder, pending.has(file)));
     return uploaded;
   } catch (error) {
     await deleteMultipleImages(uploaded);
@@ -103,4 +105,22 @@ const privateAssetView = (image) => {
   return { url, expiresInSeconds: 300 };
 };
 
-export { initCloudinary, uploadImage, uploadMultipleImages, uploadMultipleReportImages, deleteImage, deleteMultipleImages, privateAssetView };
+const downloadPrivateReportImage = async (asset) => {
+  const signed = privateAssetView(asset);
+  const format = String(asset?.format || '').toLowerCase();
+  const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' }[format];
+  if (!signed || !mime) throw new Error('Private photo unavailable');
+  const response = await fetch(signed.url, { signal: AbortSignal.timeout(12_000) });
+  if (!response.ok || !response.body) throw new Error('Private photo download failed');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > 5 * 1024 * 1024) throw new Error('Private photo exceeds the review size limit');
+    chunks.push(chunk);
+  }
+  if (!size) throw new Error('Private photo download is empty');
+  return { buffer: Buffer.concat(chunks, size), mimetype: mime };
+};
+
+export { initCloudinary, uploadImage, uploadMultipleImages, uploadMultipleReportImages, deleteImage, deleteMultipleImages, privateAssetView, downloadPrivateReportImage, publishReviewedReportImage };

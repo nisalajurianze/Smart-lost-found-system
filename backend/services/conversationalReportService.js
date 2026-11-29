@@ -85,7 +85,7 @@ export const buildConversationalReportDraft = ({ message, intent, now = new Date
     model: '',
     material: '',
     uniqueFeatures: '',
-    tags: [...new Set([item?.canonical, ...colours, location].filter(Boolean))].join(', '),
+    tags: [...new Set([item?.canonical, ...colours].filter(Boolean))].join(', '),
   };
   const missing = [];
   if (!fields.itemName) missing.push('item name');

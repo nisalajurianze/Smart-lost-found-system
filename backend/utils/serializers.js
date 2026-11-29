@@ -68,6 +68,30 @@ const publicImages = (images) => (images || [])
     ...(image.accessibilityAlt?.status === 'approved' ? { accessibilityAlt: image.accessibilityAlt } : {}),
   }));
 
+const publicItemFields = [
+  '_id', 'itemName', 'category', 'description', 'brand', 'model', 'colors', 'material', 'uniqueFeatures',
+  'lostDate', 'foundDate', 'status', 'createdAt', 'updatedAt', 'contactPreference', 'contactVisibility', 'reportQuality', 'userId',
+];
+
+const normalizedTag = (value) => String(value || '').normalize('NFKC').trim().toLowerCase();
+
+const publicItemView = (item) => {
+  const fields = Object.fromEntries(publicItemFields.filter((field) => Object.hasOwn(item, field)).map((field) => [field, item[field]]));
+  const location = publicLocationProjection(item);
+  const privateLocation = ['lostLocation', 'foundLocation', 'storedAt']
+    .map((field) => normalizedTag(item[field]).slice(0, 100))
+    .filter((value) => value && value !== normalizedTag(location.label));
+  return {
+    ...fields,
+    ...(Object.hasOwn(item, 'lostLocation') ? { lostLocation: location.label } : {}),
+    ...(Object.hasOwn(item, 'foundLocation') ? { foundLocation: location.label } : {}),
+    ...(Object.hasOwn(item, 'storedAt') ? { storedAt: 'Secure handover point shared after approval' } : {}),
+    locationIntelligence: location.intelligence,
+    images: publicImages(item.images),
+    tags: (item.tags || []).filter((tag) => !privateLocation.some((value) => normalizedTag(tag).includes(value))),
+  };
+};
+
 export const itemView = (item, viewer) => {
   const output = plain(item);
   const reporter = output.userId;
@@ -80,20 +104,11 @@ export const itemView = (item, viewer) => {
   output.userId = maySeeContact
     ? reportContactUser(reporter, output.contactPreference)
     : minimalUser(reporter);
-  if (!owner && !connected && !admin) {
-    delete output.connectedUserId;
-    delete output.connectedAt;
-    output.images = publicImages(output.images);
-    const publicLocation = publicLocationProjection(output);
-    if (Object.hasOwn(output, 'lostLocation')) output.lostLocation = publicLocation.label;
-    if (Object.hasOwn(output, 'foundLocation')) output.foundLocation = publicLocation.label;
-    if (Object.hasOwn(output, 'storedAt')) output.storedAt = 'Secure handover point shared after approval';
-    output.locationIntelligence = publicLocation.intelligence;
-  } else {
-    // Never serialize provider identifiers for originals. Even privileged
-    // viewers use a dedicated short-lived signed delivery path when needed.
-    output.images = (output.images || []).map(({ originalAsset: _originalAsset, ...image }) => image);
-  }
+  if (!owner && !connected && !admin) return publicItemView(output);
+  output.images = (output.images || [])
+    .filter((image) => owner || admin || (image.privacyStatus === 'safe_public' && image.url))
+    .map(({ originalAsset: _originalAsset, ...image }) => image);
+  if (!owner && !admin) delete output.duplicateCandidates;
   delete output.__v;
   return output;
 };
@@ -101,8 +116,9 @@ export const itemView = (item, viewer) => {
 export const claimView = async (claim, viewer, privateAssetView) => {
   const output = plain(claim);
   const claimant = output.claimantId;
-  const item = output.foundItemId || output.lostItemId;
-  const reporter = item?.userId;
+  const itemField = output.foundItemId ? 'foundItemId' : 'lostItemId';
+  const reporter = output[itemField]?.userId;
+  const item = output[itemField] ? itemView(output[itemField], viewer) : null;
   const viewerId = id(viewer);
   const isAdmin = viewer?.role === 'admin';
   const isClaimant = Boolean(viewerId) && id(claimant) === viewerId;
@@ -119,6 +135,7 @@ export const claimView = async (claim, viewer, privateAssetView) => {
   } else output.claimantId = minimalUser(claimant);
 
   if (item) {
+    output[itemField] = item;
     item.contactVisibility = normalizeReportContactVisibility(item.contactVisibility);
     if (isAdmin || isReporter) item.userId = contactUser(reporter, { includeStudentId: isAdmin });
     else if (isClaimant && contactUnlocked && item.contactVisibility !== 'private') {

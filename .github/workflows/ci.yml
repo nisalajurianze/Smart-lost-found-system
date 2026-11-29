@@ -18,6 +18,33 @@ env:
   NODE_VERSION: '22.14.0'
 
 jobs:
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   release-hygiene:
     name: Release hygiene
     runs-on: ubuntu-latest
@@ -119,7 +146,7 @@ jobs:
   compose-smoke:
     name: Container stack and auth smoke
     runs-on: ubuntu-latest
-    needs: [backend, frontend, database-integration]
+    needs: [backend, frontend, database-integration, codeql, secret-scan]
     steps:
       - uses: actions/checkout@v4
       - name: Generate ephemeral test secrets
@@ -145,6 +172,7 @@ jobs:
       - name: Verify proxied readiness and cookie-CSRF login
         run: |
           curl --fail --retry 12 --retry-delay 3 http://127.0.0.1:3000/health
+          curl --fail --silent --head http://127.0.0.1:3000/ | grep -qi '^Content-Security-Policy:'
           curl --fail http://127.0.0.1:3000/api/health/ready
           curl --fail -c cookies.txt http://127.0.0.1:3000/api/auth/csrf > csrf.json
           TOKEN=$(node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync('csrf.json')).data.csrfToken)")
@@ -153,6 +181,8 @@ jobs:
             --data "{\"email\":\"ci-admin@example.com\",\"password\":\"$ADMIN_PASSWORD\"}" \
             http://127.0.0.1:3000/api/auth/login
           curl --fail -b cookies.txt http://127.0.0.1:3000/api/auth/me
+          curl --fail -b cookies.txt 'http://127.0.0.1:3000/api/locations/admin?scope=catalog&limit=1' \
+            | node -e "const data=JSON.parse(require('fs').readFileSync(0)).data; if (data.pagination.totalDocs < 140) process.exit(1)"
           curl --fail --output /dev/null -b cookies.txt -X POST \
             -H 'Origin: http://localhost:3000' -H "X-CSRF-Token: $TOKEN" \
             http://127.0.0.1:3000/api/notifications/socket-ticket
